@@ -206,6 +206,7 @@ namespace PowderGame.Simulation
         void KillFigure(Player p, int cx, int cy)
         {
             byte hue = (byte)(p.Fighter ? 0 : 7);
+            Noise(Sound.Death, cx, 1);
             for (int y = cy - Player.Height + 1; y <= cy; y++)
             {
                 for (int x = cx - Player.HalfWidth - 1; x <= cx + Player.HalfWidth + 1; x++)

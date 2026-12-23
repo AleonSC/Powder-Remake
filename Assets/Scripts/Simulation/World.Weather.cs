@@ -65,7 +65,7 @@ namespace PowderGame.Simulation
         void UpdWater(int x, int y, int i, byte t)
         {
             int k = Rnd(8);
-            if (IsHotAt(x + DX8[k], y + DY8[k]) && Rand() < 0.3f) { Boil(i); return; }
+            if (IsHotAt(x + DX8[k], y + DY8[k]) && Rand() < 0.3f) { Boil(i); Noise(Sound.Hiss, x, 1); return; }
             if (Sunlit(x, y) && Rand() < SunRate) { Boil(i); return; }
             MoveLiquid(x, y, i, t);
         }

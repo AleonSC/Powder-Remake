@@ -2,7 +2,6 @@
 // Pure C# (no UnityEngine) so it can be unit tested outside the editor.
 using System;
 using System.Collections.Generic;
-using System.IO;
 
 namespace PowderGame.Simulation
 {
@@ -84,24 +83,6 @@ namespace PowderGame.Simulation
             acount = new ushort[AN];
             SunTop = new int[W];
             rng = seed != 0 ? seed : (uint)Environment.TickCount | 1u;
-        }
-
-        /// <summary>
-        /// A copy of this world at a new size. Contents stay anchored to the floor and
-        /// centred horizontally; anything that no longer fits is cropped.
-        /// </summary>
-        public World Resized(int width, int height)
-        {
-            var copy = new World(width, height);
-            using (var ms = new MemoryStream())
-            {
-                Save(ms);
-                ms.Position = 0;
-                copy.Load(ms);
-            }
-            copy.SidesOpen = SidesOpen;
-            copy.Sun = Sun;
-            return copy;
         }
 
         // ------------------------------------------------------------ random
@@ -225,6 +206,7 @@ namespace PowderGame.Simulation
         public void Step()
         {
             Frame++;
+            ClearSounds();
             StepAir();  // also counts the plant cells
             ComputeSunlight();
             ReleaseOrphanedPlantWater(plantCells);
@@ -436,7 +418,7 @@ namespace PowderGame.Simulation
                 if (Life[j] == 0) Life[j] = (short)(1 + Rnd(3));
                 return;
             }
-            if (t == E.Fireworks) { Set(j, E.Rocket); return; }
+            if (t == E.Fireworks) { Set(j, E.Rocket); Noise(Sound.Launch, j % W, 1); return; }
             if (t == E.Plant || t == E.Leaf) ReleasePlantWater(j);
             if (t == E.Ice || t == E.Snow) { Set(j, E.Water); return; }
             if (t == E.Wood) { if (Life[j] == 0) Life[j] = (short)(80 + Rnd(80)); return; }
@@ -454,6 +436,7 @@ namespace PowderGame.Simulation
         void DoExplode(int cx, int cy, int r, float power)
         {
             int r2 = r * r;
+            Noise(Sound.Explosion, cx, r * power);
             bool shields = AnyShield(cx, cy, r);
             for (int dy = -r; dy <= r; dy++)
             {
@@ -557,6 +540,7 @@ namespace PowderGame.Simulation
                 if (Rand() < 0.1f) Set(i, E.Smoke); else Del(i);
                 return;
             }
+            Noise(Sound.Fire, x, 1);
             for (int k = 0; k < 8; k++)
             {
                 int nx = x + DX8[k], ny = y + DY8[k];
@@ -568,6 +552,7 @@ namespace PowderGame.Simulation
                 {
                     if (nt == E.Cryo) { if (Rand() < 0.1f) Del(j); }
                     else if (Rand() < 0.3f) Boil(j);
+                    Noise(Sound.Hiss, x, 1);
                     Del(i);
                     return;
                 }
@@ -612,6 +597,7 @@ namespace PowderGame.Simulation
                 if (Rand() < (nt == E.Metal ? 0.01f : 0.1f))
                 {
                     Del(ny * W + nx);
+                    Noise(Sound.Hiss, x, 1);
                     if (Rand() < 0.3f) { Del(i); return; }
                 }
             }
@@ -629,6 +615,7 @@ namespace PowderGame.Simulation
                 if (nt == E.Water || nt == E.SaltWater || nt == E.Cryo)
                 {
                     if (nt == E.Cryo) Del(j); else Boil(j);
+                    Noise(Sound.Hiss, x, 1);
                     if (nt == E.Cryo || Rand() < 0.25f) { Set(i, E.Stone); return; }
                     continue;
                 }
@@ -719,6 +706,7 @@ namespace PowderGame.Simulation
             int l = Life[i];
             if (l > 0)
             {
+                Noise(Sound.Electric, x, 1);
                 for (int k = 0; k < 4; k++)
                 {
                     int nx = x + DX4[k], ny = y + DY4[k];
@@ -749,6 +737,7 @@ namespace PowderGame.Simulation
             if (ni == -2) return;
             if (hitBX) vx = -vx;
             if (hitBY) vy = -vy;
+            if (hit && sp > 1) Noise(Sound.Bounce, x, sp);
             Vx[ni] = vx;
             Vy[ni] = vy;
         }
@@ -788,7 +777,7 @@ namespace PowderGame.Simulation
             for (int k = 0; k < 16; k++) // a strike reaches the ground in a fraction of a second
             {
                 int nx = cx + Rnd(3) - 1, ny = cy + 1;
-                if (ny >= H || nx < 0 || nx >= W) { Del(ci); return; }
+                if (ny >= H || nx < 0 || nx >= W) { Noise(Sound.Thunder, cx, 1); Del(ci); return; }
                 int j = ny * W + nx;
                 byte nt = Type[j];
                 bool rain = State[nt] == MoveState.Liquid && Vy[j] != 0; // drops in the air don't stop it
@@ -804,6 +793,7 @@ namespace PowderGame.Simulation
                 else if (Flam[nt] != 0 || Explode[nt] != 0) Ignite(j);
                 else if (nt == E.Ice) Set(j, E.Water);
                 else if (nt == E.Water && Rand() < 0.5f) Set(j, E.Steam);
+                Noise(Sound.Thunder, cx, 1);
                 SetBolt(ci, 0);
                 return;
             }
@@ -812,6 +802,7 @@ namespace PowderGame.Simulation
         void UpdLaser(int x, int y, int i)
         {
             if (--Life[i] <= 0) { Del(i); return; }
+            Noise(Sound.Laser, x, 1);
             int dx = (int)Vx[i], dy = (int)Vy[i];
             if (dx == 0 && dy == 0) dy = 1;
             int ci = i, cx = x, cy = y;
@@ -915,6 +906,7 @@ namespace PowderGame.Simulation
         void Burst(int x, int y, int i)
         {
             byte hue = (byte)Rnd(8);
+            Noise(Sound.Burst, x, 1);
             Del(i);
             for (int dy = -3; dy <= 3; dy++)
             {
@@ -1182,130 +1174,6 @@ namespace PowderGame.Simulation
             {
                 int nx = j % W + dx, ny = j / W + dy;
                 if (At(nx, ny) == E.Empty) Swap(j, ny * W + nx);
-            }
-        }
-
-        // --------------------------------------------------------- save/load
-
-        /// <summary>Shifts a loaded figure by (ox, oy); false if its body no longer fits in the world.</summary>
-        bool Place(Player p, int ox, int oy)
-        {
-            p.X += ox;
-            p.Y += oy;
-            int px = (int)Math.Floor(p.X), py = (int)Math.Floor(p.Y);
-            return px - Player.HalfWidth >= 0 && px + Player.HalfWidth < W && py - Player.Height + 1 >= 0 && py < H;
-        }
-
-        const int SaveMagic = 0x52445750; // "PWDR"
-        const int SaveVersion = 4; // 2 added players, 3 fighters, 4 plant water
-
-        public void Save(Stream stream)
-        {
-            using (var w = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
-            {
-                w.Write(SaveMagic);
-                w.Write(SaveVersion);
-                w.Write(W);
-                w.Write(H);
-                w.Write(Type);
-                for (int i = 0; i < N; i++) w.Write(Life[i]);
-                for (int i = 0; i < N; i++) w.Write(Vx[i]);
-                for (int i = 0; i < N; i++) w.Write(Vy[i]);
-                for (int s = 0; s < MaxPlayers; s++)
-                {
-                    Player p = Players[s];
-                    w.Write(p != null);
-                    if (p == null) continue;
-                    w.Write(p.X);
-                    w.Write(p.Y);
-                    w.Write(p.Held);
-                }
-                w.Write(Fighters.Count);
-                foreach (Player f in Fighters)
-                {
-                    w.Write(f.X);
-                    w.Write(f.Y);
-                    w.Write(f.Hp);
-                }
-                w.Write(PlantWater);
-            }
-        }
-
-        /// <summary>
-        /// Loads a save. Saves of a different size are anchored to the floor and centred
-        /// horizontally; anything that doesn't fit is cropped.
-        /// </summary>
-        public void Load(Stream stream)
-        {
-            using (var r = new BinaryReader(stream, System.Text.Encoding.UTF8, true))
-            {
-                if (r.ReadInt32() != SaveMagic) throw new InvalidDataException("Not a save file");
-                int version = r.ReadInt32();
-                int sw = r.ReadInt32(), sh = r.ReadInt32();
-                if (version < 1 || version > SaveVersion || sw <= 0 || sh <= 0 || sw > 8192 || sh > 8192)
-                    throw new InvalidDataException("Incompatible save file");
-                int sn = sw * sh;
-                byte[] types = r.ReadBytes(sn);
-                if (types.Length != sn) throw new EndOfStreamException();
-                var life = new short[sn];
-                var vx = new float[sn];
-                var vy = new float[sn];
-                for (int i = 0; i < sn; i++) life[i] = r.ReadInt16();
-                for (int i = 0; i < sn; i++) vx[i] = r.ReadSingle();
-                for (int i = 0; i < sn; i++) vy[i] = r.ReadSingle();
-                var players = new Player[MaxPlayers];
-                if (version >= 2)
-                {
-                    for (int s = 0; s < MaxPlayers; s++)
-                    {
-                        if (!r.ReadBoolean()) continue;
-                        players[s] = new Player { X = r.ReadSingle(), Y = r.ReadSingle(), Held = r.ReadByte() };
-                    }
-                }
-                var fighters = new List<Player>();
-                if (version >= 3)
-                {
-                    int count = r.ReadInt32();
-                    if (count < 0 || count > MaxFighters) throw new InvalidDataException("Bad fighter count");
-                    for (int k = 0; k < count; k++)
-                    {
-                        fighters.Add(new Player
-                        {
-                            X = r.ReadSingle(), Y = r.ReadSingle(), Hp = r.ReadInt32(),
-                            Fighter = true, Speed = FighterSpeed,
-                        });
-                    }
-                }
-                int plantWater = version >= 4 ? r.ReadInt32() : 0;
-
-                Clear();
-                ClearAir();
-                int ox = (W - sw) / 2, oy = H - sh;
-                for (int sy = 0; sy < sh; sy++)
-                {
-                    int y = sy + oy;
-                    if (y < 0 || y >= H) continue;
-                    for (int sx = 0; sx < sw; sx++)
-                    {
-                        int x = sx + ox;
-                        if (x < 0 || x >= W) continue;
-                        int i = y * W + x, j = sy * sw + sx;
-                        Type[i] = types[j];
-                        Life[i] = life[j];
-                        Vx[i] = vx[j];
-                        Vy[i] = vy[j];
-                    }
-                }
-                for (int i = 0; i < N; i++) Shade[i] = (byte)Rnd(256);
-                for (int s = 0; s < MaxPlayers; s++)
-                {
-                    if (players[s] != null && Place(players[s], ox, oy)) Players[s] = players[s];
-                }
-                foreach (Player f in fighters)
-                {
-                    if (Place(f, ox, oy)) Fighters.Add(f);
-                }
-                PlantWater = plantWater;
             }
         }
     }

@@ -40,6 +40,7 @@ namespace PowderGame.Simulation
             vx = Clamp(vx, -MaxLooseSpeed, MaxLooseSpeed);
             vy = Clamp(vy, -MaxLooseSpeed, AirF[Type[i]] >= 1 ? FlutterSpeed : MaxLooseSpeed);
 
+            if (liquid) Noise(Sound.Water, x, 0.1f * Math.Abs(vy));
             int ni = Fly(x, y, i, vx, vy);
             if (ni == -2) return -2;
             if (hit)
@@ -54,6 +55,7 @@ namespace PowderGame.Simulation
                     vy = 0;
                     if (impact > 0)
                     {
+                        if (liquid) Noise(Sound.Water, x, impact);
                         if (liquid && impact >= SplashSpeed && Rand() < 0.5f)
                         {
                             vy = -impact * 0.35f;                                  // bounce up...

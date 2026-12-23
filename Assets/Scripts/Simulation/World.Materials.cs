@@ -40,6 +40,7 @@ namespace PowderGame.Simulation
         void UpdWood(int x, int y, int i)
         {
             if (Life[i] == 0) return;
+            Noise(Sound.Fire, x, 0.5f);
             bool air = false;
             for (int n = 0; n < 2; n++)
             {
@@ -47,7 +48,7 @@ namespace PowderGame.Simulation
                 byte nt = At(nx, ny);
                 if (nt == E.Out) continue;
                 int j = ny * W + nx;
-                if (nt == E.Water || nt == E.SaltWater) { Life[i] = 0; return; }
+                if (nt == E.Water || nt == E.SaltWater) { Life[i] = 0; Noise(Sound.Hiss, x, 1); return; }
                 if (nt == E.Empty || State[nt] == MoveState.Gas) air = true;
                 if (nt == E.Empty)
                 {
@@ -82,7 +83,7 @@ namespace PowderGame.Simulation
                     case E.SaltWater: if (Rand() < 0.05f) Set(j, E.Ice); break;
                     case E.Steam: Set(j, E.Water); break;
                     case E.Fire: Del(j); break;
-                    case E.Magma: Set(j, E.Stone); break;
+                    case E.Magma: Set(j, E.Stone); Noise(Sound.Hiss, x, 1); break;
                 }
             }
             MoveLiquid(x, y, i, E.Cryo);

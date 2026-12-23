@@ -91,12 +91,13 @@ namespace PowderGame.Simulation
             for (int k = 0; k < Fighters.Count; k++) TryHit(p, Fighters[k], hx);
         }
 
-        static void TryHit(Player p, Player o, float hx)
+        void TryHit(Player p, Player o, float hx)
         {
             if (o == null || o == p || o.Dead) return;
             if (Math.Abs(o.X - hx) > Reach || Math.Abs(o.Y - p.Y) > 6) return;
             o.Hp--;
             o.Hurt = 8;
+            Noise(Sound.Punch, (int)o.X, 1);
             o.Vx = p.Facing * 2.5f;
             o.Vy = -1.8f;
             if (o.Hp <= 0) o.Dead = true;

@@ -132,7 +132,9 @@ namespace PowderGame.Simulation
                 if (!CanShift(dir))
                 {
                     // Landed, or caught up with something falling more slowly.
-                    speed = dir > 0 && blocker >= 0 && Falling(blocker) ? Math.Min(speed, Vy[blocker]) : 0;
+                    bool caughtUp = dir > 0 && blocker >= 0 && Falling(blocker);
+                    if (!caughtUp && speed >= ThudSpeed) Noise(Sound.Thud, (pieceX0 + pieceX1) / 2, weight * speed);
+                    speed = caughtUp ? Math.Min(speed, Vy[blocker]) : 0;
                     fraction = 0;
                     break;
                 }

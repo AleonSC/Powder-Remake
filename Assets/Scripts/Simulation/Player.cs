@@ -37,5 +37,7 @@ namespace PowderGame.Simulation
         // Controls, set by the input layer (players) or the AI (fighters) before each step.
         // Shoot also attacks whatever is in front.
         public bool Left, Right, Jump, Shoot;
+
+        internal Player Clone() { return (Player)MemberwiseClone(); }
     }
 }

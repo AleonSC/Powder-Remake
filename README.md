@@ -30,7 +30,9 @@ scene list.
 | Mouse wheel | Change pen size |
 | Space | Pause / resume |
 | Shift + drag | Draw a straight line with the current material |
-| Esc | Cancel the shape being drawn |
+| Ctrl+Z (⌘Z) | Undo |
+| Ctrl+Y or Ctrl+Shift+Z | Redo |
+| Esc | Cancel the shape being drawn, or close the save/load screen |
 | F11 | Toggle full screen (in the editor: maximize the Game view) |
 | ← → / A D | Walk player 1 / player 2 |
 | ↑ / W | Jump (swim up in liquids) |
@@ -150,6 +152,28 @@ down if you load it with too much sand. Sealed boxes stay dry inside, and whatev
 is in a hollow travels with it. To build something that hangs, attach it to a bit
 of BLOCK. BLOCK, metal and glass also shield what is behind them from explosions.
 
+### Undo and redo
+
+**UNDO** and **REDO** (or the keys above) step back and forth through what you
+did: strokes, shapes, players, CLEAR, RESET, SUN, SIDE, presets and loading. Undo
+puts the whole world back to the moment before, so undoing the spark also undoes
+the explosion. The last 50 steps are kept (fewer on very large screens). Presets
+flicked through quickly count as one step, so UNDO returns to your own scene.
+
+### Saving
+
+**SAVE** and **LOAD** open ten slots with a picture and the date of each; the
+world waits while you choose. Saving over a used slot takes a second click. Saves
+include the sun and side settings, and are files in `Application.persistentDataPath`.
+Slot 1 is the single save older versions had.
+
+### Sound
+
+Explosions, thunder, fireworks, landing solids, bouncing balls, fights, fire,
+water, steam, lasers and electricity all make noise, louder the more there is of
+it and panned to where it is. **SOUND** switches between high, low and off, and
+is remembered.
+
 ### Presets
 
 **PRESETS** (bottom right) loads ready-made scenes: left-click for the next,
@@ -176,8 +200,8 @@ right-click for the previous. They are built to fit any screen shape.
 **Settings:** VIEW cycles GLOW (hot and bright things light up their surroundings),
 DOT (the classic flat look) and AIR (red = high pressure, blue = low, green = wind
 speed). SIDE opens the screen edges so particles fall out of the
-world. SUN switches sunlight off / low / high. PEN-S, SPEED, START/STOP, SAVE/LOAD (a file in
-`Application.persistentDataPath`) and RESET do what they say.
+world. SUN switches sunlight off / low / high. PEN-S, SPEED, START/STOP and RESET do
+what they say.
 
 ## Project layout
 
@@ -192,12 +216,18 @@ Assets/
     World.Shapes.cs                 lines, curves, boxes and circles of any material
     World.Rigid.cs                  metal, glass, wood and ice falling, sinking and floating as solid pieces
     Presets.cs                      the ready-made scenes
+    World.Snapshot.cs               copying the whole world, save files, resizing
+    History.cs                      undo and redo
+    World.Sound.cs                  how loud each kind of noise is
     World.Materials.cs              sand, salt, wood, mercury, cryo, void...
     World.Weather.cs                the water cycle: sun, boiling, steam, clouds, rain, mud
     World.Plants.cs                 seeds and trees
     World.Players.cs, Player.cs     PLAYER stick figures (movement shared with fighters)
     World.Fighters.cs               FIGHTER AI and melee combat
   Scripts/Game/PowderGameApp.cs     rendering, IMGUI menu, input, main loop
+  Scripts/Game/PowderGameApp.Slots.cs  the SAVE and LOAD screen
+  Scripts/Game/PowderAudio.cs       plays the world's sounds
+  Scripts/Game/Synth.cs             makes the sound effects
   Tests/EditMode/WorldTests.cs      NUnit physics tests
 tools/run-sim-tests.sh              runs the tests with Mono, without Unity
 web/                                the original HTML5/JavaScript version
@@ -225,6 +255,9 @@ web/                                the original HTML5/JavaScript version
   the world at the new size, keeping its contents anchored to the floor and
   centred (anything that no longer fits is cropped). Saves from a different
   size load the same way.
+- **Sound.** The simulation adds up how much noise of each kind every step makes and
+  where. `PowderAudio` turns that into one-shot effects and the volume of a few loops.
+  All of it is synthesised in code at startup, so there are no audio files.
 - **Rendering.** The world is written into a point-filtered `Texture2D` each
   frame, enlarged by a whole number (so every dot comes out the same size) and
   drawn, with the menu underneath, through IMGUI (`OnGUI`), scaled to fill the

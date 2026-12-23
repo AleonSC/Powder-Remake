@@ -1,13 +1,12 @@
 // Menu, input handling, rendering and the main loop.
 // Drawn with IMGUI so it needs no extra packages and works with either input system.
 using System;
-using System.IO;
 using PowderGame.Simulation;
 using UnityEngine;
 
 namespace PowderGame
 {
-    public sealed class PowderGameApp : MonoBehaviour
+    public sealed partial class PowderGameApp : MonoBehaviour
     {
         // The layout is designed in virtual units (Dot per world dot) and scaled to fill
         // the window. The sandbox takes the window's shape, with the menu underneath.
@@ -21,7 +20,11 @@ namespace PowderGame
         const int ShadowBlur = 6; // dots; softens shadow edges, and hides those of lone dots
         const int GlowBlur = 2;   // air cells
 
+        // Presets loaded within this many seconds of each other count as one step to undo.
+        const float PresetBrowseTime = 5f;
+
         enum View { Glow, Dot, Air }
+        enum Volume { High, Low, Off }
 
         static readonly int[] PenSizes = { 0, 1, 2, 3, 4, 6, 8, 12, 16 };
         static readonly float[] Speeds = { 1f, 2f, 0.5f };
@@ -39,7 +42,7 @@ namespace PowderGame
             new[] { "ICE", "NITRO", "ACID", "CLOUD", "FIGHTER", "#START" },
             new[] { "SUPERBALL", "ANT", "BUBBLE", "STEAM", "CLEAR", "#RESET" },
             new[] { "CLONE", "TORCH", "SMOKE", "CRYO", "VOID", "#SUN" },
-            new[] { "", "", "", "", "#SHAPE", "#PRESET" },
+            new[] { "#UNDO", "#REDO", "", "#SOUND", "#SHAPE", "#PRESET" },
         };
 
         static float MenuH { get { return MenuPad + Menu.Length * RowH + StatusH; } }
@@ -47,6 +50,9 @@ namespace PowderGame
         static readonly uint[] Hues = { 0xff4848, 0x48ff48, 0x5090ff, 0xffff48, 0xff48ff, 0x48ffff, 0xffa030, 0xffffff };
 
         World world;
+        readonly History history = new History();
+        PowderAudio sounds;
+        Volume volume;
         int W, H;                 // world size in dots
         float canvasW, canvasH;   // world size in virtual units
         float resizePending = -1; // time the window size started differing from the world's
@@ -79,6 +85,7 @@ namespace PowderGame
         // Shape tool. A shape is dragged out from shapeStart to shapeEnd; a curve then
         // waits ("bending") for a click that sets the point it bends through.
         int preset = -1; // last preset loaded
+        float presetTime = -1000; // when, or long ago if something else was done since
         Shape shape = Shape.Free;
         Shape activeShape;
         bool shaping, bending, ignoreUntilRelease;
@@ -115,6 +122,8 @@ namespace PowderGame
             TargetSize(out w, out h);
             SetWorld(new World(w, h));
             BuildColors();
+            sounds = gameObject.AddComponent<PowderAudio>();
+            SetVolume((Volume)Mathf.Clamp(PlayerPrefs.GetInt("volume", 0), 0, 2));
 
             if (Camera.main == null)
             {
@@ -164,6 +173,7 @@ namespace PowderGame
             if (screen != null) Destroy(screen);
             if (glowTex != null) Destroy(glowTex);
             if (scaled != null) { scaled.Release(); Destroy(scaled); }
+            ClosePicker();
         }
 
         // -------------------------------------------------------------- loop
@@ -215,14 +225,19 @@ namespace PowderGame
                 p.Jump = keyDown[s * 4 + 2];
                 p.Shoot = keyDown[s * 4 + 3];
             }
-            if (running)
+            if (running && picker == Picker.None)
             {
                 acc += Time.unscaledDeltaTime * Speeds[speed];
                 int n = 0;
-                while (acc >= StepTime && n < 4) { world.Step(); acc -= StepTime; n++; fpsSteps++; }
+                while (acc >= StepTime && n < 4) { world.Step(); sounds.Listen(world); acc -= StepTime; n++; fpsSteps++; }
                 if (n == 4) acc = 0;
+                sounds.Play(n);
             }
-            else acc = 0;
+            else
+            {
+                acc = 0;
+                sounds.Hush();
+            }
 
             fpsTimer += Time.unscaledDeltaTime;
             if (fpsTimer >= 0.5f)
@@ -247,11 +262,16 @@ namespace PowderGame
             {
                 string tool = mouseButton == 1 ? right : left;
                 int r = PenSizes[pen], mx = (int)mouse.x, my = (int)mouse.y;
+                if (pressed && tool != "PLAYER") Remember(); // each stroke is one step to undo
                 if (tool == "PLAYER")
                 {
                     // One per click, centred on the cursor.
-                    if (pressed && world.AddPlayer(mx, my + Player.Height / 2) == null)
-                        Flash(world.Players[World.MaxPlayers - 1] != null ? "MAX 2 PLAYERS" : "NO ROOM");
+                    if (pressed)
+                    {
+                        Snapshot before = world.Capture();
+                        if (world.AddPlayer(mx, my + Player.Height / 2) != null) Remember(before);
+                        else Flash(world.Players[World.MaxPlayers - 1] != null ? "MAX 2 PLAYERS" : "NO ROOM");
+                    }
                 }
                 else if (tool == "FIGHTER")
                 {
@@ -331,6 +351,7 @@ namespace PowderGame
             string tool = shapeButton == 1 ? right : left;
             if (!IsMaterialTool(tool)) return;
             bool erase = tool == "ERASE";
+            Remember();
             world.DrawShape(activeShape, (int)shapeStart.x, (int)shapeStart.y, (int)shapeEnd.x, (int)shapeEnd.y,
                 bendX, bendY, PenSizes[pen], erase ? E.Empty : (byte)Elements.IdOf(tool), erase);
         }
@@ -648,6 +669,7 @@ namespace PowderGame
             }
             DrawMenu(e);
             DrawStatus(vh);
+            if (e.type == EventType.Repaint) DrawPicker(e.mousePosition);
         }
 
         /// <summary>Scale (screen pixels per virtual unit) and position that fit the layout in the window.</summary>
@@ -669,7 +691,8 @@ namespace PowderGame
         {
             Vector2 mp = e.mousePosition;
             shiftHeld = e.shift;
-            hover = mp.x >= 0 && mp.x < canvasW && mp.y >= 0 && mp.y < canvasH;
+            bool inside = mp.x >= 0 && mp.x < canvasW && mp.y >= 0 && mp.y < canvasH;
+            hover = inside && picker == Picker.None;
             if (hover || mouseButton >= 0) mouse = new Vector2(Mathf.Floor(mp.x / Dot), Mathf.Floor(mp.y / Dot));
 
             switch (e.type)
@@ -680,6 +703,11 @@ namespace PowderGame
                         mouseButton = e.button;
                         mousePressed = true;
                         prevMouse = mouse;
+                        e.Use();
+                    }
+                    else if (inside)
+                    {
+                        if (e.button == 0) ClickPicker(mp);
                         e.Use();
                     }
                     break;
@@ -698,7 +726,18 @@ namespace PowderGame
                 {
                     bool down = e.type == EventType.KeyDown;
                     if (down && e.keyCode == KeyCode.Space) { running = !running; e.Use(); break; }
-                    if (down && e.keyCode == KeyCode.Escape) { CancelShape(); e.Use(); break; }
+                    if (down && e.keyCode == KeyCode.Escape)
+                    {
+                        if (picker != Picker.None) ClosePicker(); else CancelShape();
+                        e.Use();
+                        break;
+                    }
+                    if (down && (e.control || e.command))
+                    {
+                        bool undo = e.keyCode == KeyCode.Z && !e.shift;
+                        if (undo || e.keyCode == KeyCode.Y || e.keyCode == KeyCode.Z) { TimeTravel(undo); e.Use(); }
+                        break; // Ctrl+S and the like shouldn't move a player
+                    }
                     int k = Array.IndexOf(PlayerKeys, e.keyCode);
                     if (k >= 0) { keyDown[k] = down; e.Use(); }
                     else if (down && e.keyCode == KeyCode.F11) { toggleFullscreen = true; e.Use(); }
@@ -720,6 +759,7 @@ namespace PowderGame
 
                     if (e.type == EventType.MouseDown && rect.Contains(e.mousePosition))
                     {
+                        if (key != "SAVE" && key != "LOAD") ClosePicker();
                         if (isAction)
                         {
                             if (e.button == 0) DoAction(key);
@@ -760,6 +800,9 @@ namespace PowderGame
                 case "#SPEED": text = Speeds[speed] < 1 ? "SPEED/2" : "SPEEDx" + Speeds[speed]; return;
                 case "#START": text = running ? "STOP" : "START"; return;
                 case "#RESET": text = "RESET"; return;
+                case "#UNDO": text = "UNDO"; color = history.CanUndo ? color : new Color32(140, 110, 110, 255); return;
+                case "#REDO": text = "REDO"; color = history.CanRedo ? color : new Color32(140, 110, 110, 255); return;
+                case "#SOUND": text = "SOUND " + volume.ToString().ToUpperInvariant(); return;
                 case "#PRESET": text = "PRESETS"; color = new Color32(255, 200, 120, 255); return;
                 case "#SHAPE": // the drawing mode; click to cycle
                     text = shape == Shape.Free ? "FREEHAND" : shape.ToString().ToUpperInvariant();
@@ -790,7 +833,7 @@ namespace PowderGame
             var grey = new Color32(160, 160, 160, 255);
             string msg = Time.unscaledTime < flashUntil ? flashText : running ? "POWDER REMAKE" : "PAUSED";
             string stats = fps + "fps dot" + world.Count;
-            const string hint = "arrows/WASD: player · F11: full screen";
+            const string hint = "Ctrl+Z: undo · arrows/WASD: player · F11: full screen";
             float sy = bottom - StatusH;
             Shadowed(new Rect(8, sy, 220, StatusH), stats, white, status);
             status.alignment = TextAnchor.MiddleCenter;
@@ -818,39 +861,56 @@ namespace PowderGame
 
         // ----------------------------------------------------------- actions
 
-        static string SavePath { get { return Path.Combine(Application.persistentDataPath, "powder-save.bin"); } }
+        /// <summary>Call just before anything the user does to the world, so it can be undone.</summary>
+        void Remember()
+        {
+            history.Push(world);
+            presetTime = -1000;
+        }
+
+        void Remember(Snapshot before)
+        {
+            history.Push(world, before);
+            presetTime = -1000;
+        }
+
+        void TimeTravel(bool undo)
+        {
+            if (picker != Picker.None) return;
+            CancelShape();
+            presetTime = -1000;
+            if (undo) Flash(history.Undo(world) ? "UNDONE" : "NOTHING TO UNDO");
+            else Flash(history.Redo(world) ? "REDONE" : "NOTHING TO REDO");
+        }
+
+        void SetVolume(Volume v)
+        {
+            volume = v;
+            AudioListener.volume = v == Volume.High ? 1 : v == Volume.Low ? 0.35f : 0;
+        }
 
         void DoAction(string key)
         {
             switch (key)
             {
-                case "CLEAR": world.Clear(); break;
-                case "#RESET": world.Clear(); world.ClearAir(); world.Sun = World.SunLevel.Off; speed = 0; running = true; break;
-                case "#SUN": world.Sun = (World.SunLevel)(((int)world.Sun + 1) % 3); break;
+                case "CLEAR": Remember(); world.Clear(); break;
+                case "#RESET": Remember(); world.Clear(); world.ClearAir(); world.Sun = World.SunLevel.Off; speed = 0; running = true; break;
+                case "#SUN": Remember(); world.Sun = (World.SunLevel)(((int)world.Sun + 1) % 3); break;
                 case "#SHAPE": shape = (Shape)(((int)shape + 1) % 5); CancelShape(); break;
                 case "#PRESET": LoadPreset(preset + 1); break;
                 case "#VIEW": view = (View)(((int)view + 1) % 3); break;
-                case "#SIDE": world.SidesOpen = !world.SidesOpen; break;
+                case "#SIDE": Remember(); world.SidesOpen = !world.SidesOpen; break;
                 case "#PEN": pen = (pen + 1) % PenSizes.Length; break;
                 case "#SPEED": speed = (speed + 1) % Speeds.Length; break;
                 case "#START": running = !running; break;
-                case "SAVE":
-                    try
-                    {
-                        using (var f = File.Create(SavePath)) world.Save(f);
-                        Flash("SAVED");
-                    }
-                    catch (Exception ex) { Debug.LogException(ex); Flash("SAVE FAILED"); }
+                case "#UNDO": TimeTravel(true); break;
+                case "#REDO": TimeTravel(false); break;
+                case "#SOUND":
+                    SetVolume((Volume)(((int)volume + 1) % 3));
+                    PlayerPrefs.SetInt("volume", (int)volume);
                     break;
-                case "LOAD":
-                    try
-                    {
-                        if (!File.Exists(SavePath)) { Flash("NO SAVE"); break; }
-                        using (var f = File.OpenRead(SavePath)) world.Load(f);
-                        Flash("LOADED");
-                    }
-                    catch (Exception ex) { Debug.LogException(ex); Flash("LOAD FAILED"); }
-                    break;
+                case "SAVE": OpenPicker(Picker.Save); break;
+                case "LOAD": OpenPicker(Picker.Load); break;
             }
         }
 
@@ -859,6 +919,8 @@ namespace PowderGame
             int n = Presets.Names.Length;
             preset = ((index % n) + n) % n;
             CancelShape();
+            if (Time.unscaledTime - presetTime > PresetBrowseTime) Remember();
+            presetTime = Time.unscaledTime;
             Presets.Load(world, preset);
             running = true;
             Flash((preset + 1) + "/" + n + " " + Presets.Names[preset], 3);
