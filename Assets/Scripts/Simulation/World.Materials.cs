@@ -18,13 +18,13 @@ namespace PowderGame.Simulation
             MovePowder(x, y, i, E.Salt);
         }
 
-        /// <summary>Flutters down and drifts in the wind; slowly melts in water.</summary>
+        /// <summary>Flutters down, drifts in the wind, and settles into drifts; slowly melts in water.</summary>
         void UpdSnow(int x, int y, int i)
         {
             int k = Rnd(8);
             if (At(x + DX8[k], y + DY8[k]) == E.Water && Rand() < 0.002f) { Set(i, E.Water); return; }
             if (Sunlit(x, y) && Rand() < SunRate) { Set(i, E.Water); return; }
-            if (Rand() < 0.4f)
+            if (Rand() < 0.4f && Airborne(y, i))
             {
                 if (AirPush(x, y, i, E.Snow) == -1) TryMove(i, x + Rnd(3) - 1, y);
                 return;

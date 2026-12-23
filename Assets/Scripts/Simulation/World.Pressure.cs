@@ -29,7 +29,7 @@ namespace PowderGame.Simulation
 
         void StepPressure()
         {
-            if (Frame % PressureInterval != 0) return;
+            if (Frame % PressureInterval != 0 || liquidCells == 0) return;
             if (pressureMark == null) { pressureMark = new int[N]; pressureQueue = new int[N]; }
             pressureStamp++;
             for (int i = 0; i < N; i++)

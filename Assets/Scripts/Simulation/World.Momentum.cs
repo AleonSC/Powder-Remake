@@ -10,6 +10,7 @@ namespace PowderGame.Simulation
     {
         const float FallGravity = 0.2f;   // added to falling speed each frame
         const float MaxLooseSpeed = 8;    // cells per frame
+        const float FlutterSpeed = 2;     // fastest that light powders (snow, ash, dust) fall
         const float SplashSpeed = 3;      // liquids landing at least this fast can splash
 
         static bool IsLoose(byte t) { return State[t] == MoveState.Powder || State[t] == MoveState.Liquid; }
@@ -23,6 +24,9 @@ namespace PowderGame.Simulation
             return b == 0 || (Movable[b] && Dens[b] < 1);
         }
 
+        /// <summary>Whether cell j holds something loose or rigid that is on its way down.</summary>
+        bool Falling(int j) { return Vy[j] > 0 && (IsLoose(Type[j]) || IsRigid(Type[j])); }
+
         /// <summary>
         /// Flies a loose particle along its velocity under gravity. Landing liquids can
         /// splash back up; landing powders scatter a little. Returns like TryMove.
@@ -34,13 +38,17 @@ namespace PowderGame.Simulation
             float vy = Vy[i] + FallGravity;
             if (vy > 0 && vy < 1) vy = 1; // never slower than a cell a frame when falling
             vx = Clamp(vx, -MaxLooseSpeed, MaxLooseSpeed);
-            vy = Clamp(vy, -MaxLooseSpeed, MaxLooseSpeed);
+            vy = Clamp(vy, -MaxLooseSpeed, AirF[Type[i]] >= 1 ? FlutterSpeed : MaxLooseSpeed);
 
             int ni = Fly(x, y, i, vx, vy);
             if (ni == -2) return -2;
             if (hit)
             {
-                if (hitBY)
+                if (hitBY && vy > 0 && hitJ >= 0 && Falling(hitJ))
+                {
+                    vy = Math.Min(vy, Vy[hitJ]); // caught up with something also falling: keep pace with it
+                }
+                else if (hitBY)
                 {
                     float impact = vy;
                     vy = 0;

@@ -198,5 +198,33 @@ namespace PowderGame.Tests
             Assert.Less(w.Pressure[(285 / World.AS) * w.AW + 200 / World.AS], 0, "low pressure at the void");
         }
 
+
+        [Test]
+        public void BlockShieldsWhatIsBehindItFromExplosions()
+        {
+            var w = new World(40);
+            for (int y = 150; y < w.H; y++)
+            {
+                for (int x = 200; x < 203; x++) w.Set(y * w.W + x, E.Wall);
+                for (int x = 203; x < 210; x++) w.Set(y * w.W + x, E.Wood);
+            }
+            int wood = Count(w, E.Wood);
+            for (int y = 290; y < w.H; y++) for (int x = 190; x < 200; x++) w.Set(y * w.W + x, E.C4);
+            w.Set(289 * w.W + 195, E.Fire);
+            for (int k = 0; k < 60; k++) w.Step();
+            Assert.AreEqual(0, Count(w, E.C4), "it went off");
+            Assert.AreEqual(wood, Count(w, E.Wood));
+        }
+
+        [Test]
+        public void StackedFireworksAllLaunch()
+        {
+            var w = new World(41);
+            w.Set(299 * w.W + 200, E.Rocket); // lit at the bottom of the stack
+            for (int y = 295; y < 299; y++) w.Set(y * w.W + 200, E.Fireworks);
+            for (int k = 0; k < 15; k++) w.Step();
+            Assert.AreEqual(0, Count(w, E.Fireworks));
+            Assert.AreEqual(5, Count(w, E.Rocket), "each lights the next and follows it up, instead of bursting on it");
+        }
     }
 }

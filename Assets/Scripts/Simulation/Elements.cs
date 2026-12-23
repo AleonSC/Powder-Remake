@@ -30,7 +30,7 @@ namespace PowderGame.Simulation
         public MoveState State;
         /// <summary>0xRRGGBB.</summary>
         public uint Color;
-        /// <summary>Heavier things sink through lighter movable things.</summary>
+        /// <summary>Heavier things sink through lighter movable things; solid pieces float in heavier liquids.</summary>
         public float Dens;
         /// <summary>Chance per frame that touching fire ignites it.</summary>
         public float Flam;
@@ -61,7 +61,7 @@ namespace PowderGame.Simulation
             D(E.Seed, "SEED", "SEED", MoveState.Powder, 0xa0c878, dens: 3, flam: 0.1f, air: 0.6f),
             D(E.Gunpowder, "GUNPOWDER", "GUNPOWDER", MoveState.Powder, 0xc0906a, dens: 3, flam: 0.9f, air: 0.6f, explode: 4, power: 1.5f),
             D(E.Fan, "FAN", "FAN", MoveState.Static, 0x6e7cff),
-            D(E.Ice, "ICE", "ICE", MoveState.Static, 0xc8f0ff, blocks: true),
+            D(E.Ice, "ICE", "ICE", MoveState.Static, 0xc8f0ff, dens: 1.8f, blocks: true),
             D(E.SuperBall, "SUPERBALL", "SuperBall", MoveState.Special, 0xff64ff, dens: 5, sparse: 0.03f),
             D(E.Clone, "CLONE", "CLONE", MoveState.Static, 0xc8a032, blocks: true),
             D(E.Fireworks, "FIREWORKS", "FIREWORKS", MoveState.Powder, 0xff8c50, dens: 3, flam: 0.3f, air: 0.6f),
@@ -76,7 +76,7 @@ namespace PowderGame.Simulation
             D(E.Gas, "GAS", "GAS", MoveState.Gas, 0xb48cb4, dens: 0.1f, flam: 0.6f, air: 1),
             D(E.Soapy, "SOAPY", "SOAPY", MoveState.Liquid, 0xdcdcff, dens: 1.8f, air: 0.5f, disp: 4),
             D(E.Thunder, "THUNDER", "THUNDER", MoveState.Special, 0xffff80, life0: 100, sparse: 1),
-            D(E.Metal, "METAL", "METAL", MoveState.Static, 0x7888a8, blocks: true),
+            D(E.Metal, "METAL", "METAL", MoveState.Static, 0x7888a8, dens: 8, blocks: true),
             D(E.Bomb, "BOMB", "BOMB", MoveState.Powder, 0x989848, dens: 3, air: 0.4f, explode: 12, power: 6),
             D(E.Laser, "LASER", "LASER", MoveState.Special, 0xff3c3c, life0: 400, sparse: 1),
             D(E.Acid, "ACID", "ACID", MoveState.Liquid, 0xb4ff3c, dens: 2.05f, air: 0.5f, disp: 4),
@@ -87,11 +87,11 @@ namespace PowderGame.Simulation
             D(E.Rocket, "ROCKET", null, MoveState.Special, 0xffe0a0, life0: 20, lifeR: 25),
             D(E.Bolt, "BOLT", null, MoveState.Gas, 0xffffc0, life0: 3, lifeR: 3),
             D(E.Sand, "SAND", "SAND", MoveState.Powder, 0xf0dc82, dens: 3.2f, air: 0.5f),
-            D(E.Glass, "GLASS", "GLASS", MoveState.Static, 0x9ac8c8, blocks: true),
+            D(E.Glass, "GLASS", "GLASS", MoveState.Static, 0x9ac8c8, dens: 5, blocks: true),
             D(E.Salt, "SALT", "SALT", MoveState.Powder, 0xf4f4f4, dens: 3, air: 0.5f),
             D(E.SaltWater, "SALTWATER", null, MoveState.Liquid, 0x4a6ee8, dens: 2.1f, air: 0.5f, disp: 5),
             D(E.Snow, "SNOW", "SNOW", MoveState.Powder, 0xf8f8ff, dens: 1.2f, air: 1.2f),
-            D(E.Wood, "WOOD", "WOOD", MoveState.Static, 0x8a5a2b, flam: 0.03f, blocks: true),
+            D(E.Wood, "WOOD", "WOOD", MoveState.Static, 0x8a5a2b, dens: 1.2f, flam: 0.03f, blocks: true),
             D(E.Ash, "ASH", null, MoveState.Powder, 0x6e6e6e, dens: 3, air: 1),
             D(E.Smoke, "SMOKE", "SMOKE", MoveState.Gas, 0x5a5a5a, dens: 0.06f, air: 1, life0: 60, lifeR: 90),
             D(E.Mercury, "MERCURY", "MERCURY", MoveState.Liquid, 0xb4b4c8, dens: 6, air: 0.1f, disp: 3),

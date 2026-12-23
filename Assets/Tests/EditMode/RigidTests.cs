@@ -87,7 +87,8 @@ namespace PowderGame.Tests
             Fill(w, 120, 140, 150, 155, E.Wood);
             Fill(w, 220, 240, 150, 155, E.Ice);
             Run(w, 300);
-            Assert.AreEqual(249, Bottom(w, E.Wood), "wood floats on top");
+            Assert.Greater(Bottom(w, E.Wood), 249, "wood floats partly under...");
+            Assert.Less(Bottom(w, E.Wood), 254, "...and partly out of the water");
             Assert.Less(Bottom(w, E.Ice), 260, "so does ice (which also freezes some of the water under it)");
         }
 
@@ -116,6 +117,100 @@ namespace PowderGame.Tests
                 for (int x = 152; x < 180; x++)
                     if (w.Type[y * W + x] == E.Water) inside++;
             Assert.Greater(inside, water * 8 / 10, "with most of its water still in it (some sloshes out on landing)");
+        }
+
+        /// <summary>A 200-wide walled pool with its surface at row 200.</summary>
+        static World Pool(uint seed)
+        {
+            var w = new World(seed);
+            Fill(w, 98, 100, 100, H, E.Wall);
+            Fill(w, 300, 302, 100, H, E.Wall);
+            Fill(w, 100, 300, 200, H, E.Water);
+            return w;
+        }
+
+        /// <summary>An open-topped (or closed) box with walls 2 thick, inside columns x0..x1 and rows y0..y1.</summary>
+        static void Hull(World w, int x0, int x1, int y0, int y1, byte t, bool lid)
+        {
+            Fill(w, x0, x1, y1 - 2, y1, t);
+            Fill(w, x0, x0 + 2, y0, y1, t);
+            Fill(w, x1 - 2, x1, y0, y1, t);
+            if (lid) Fill(w, x0, x1, y0, y0 + 2, t);
+        }
+
+        static int WaterInside(World w, int x0, int x1, byte shell)
+        {
+            int top = H, n = 0;
+            for (int i = w.N - 1; i >= 0; i--) if (w.Type[i] == shell) top = i / W;
+            for (int y = top; y < Bottom(w, shell); y++)
+                for (int x = x0 + 2; x < x1 - 2; x++) if (w.Type[y * W + x] == E.Water) n++;
+            return n;
+        }
+
+        [Test]
+        public void SubmergedWoodAndIceRise()
+        {
+            foreach (byte t in new[] { E.Wood, E.Ice })
+            {
+                var w = Pool(8);
+                Fill(w, 190, 210, 230, 235, t);
+                int start = Bottom(w, t);
+                Run(w, 200);
+                Assert.Less(Bottom(w, t), start - 5, Elements.Defs[t].Key + " bobs up");
+            }
+        }
+
+        [Test]
+        public void WaterSlowsSinkingMetal()
+        {
+            var w = Pool(9);
+            Fill(w, 185, 215, 130, 140, E.Metal);
+            while (Bottom(w, E.Metal) < 230) w.Step();
+            int row = Bottom(w, E.Metal);
+            Run(w, 10);
+            Assert.Greater(Bottom(w, E.Metal), row, "still sinking");
+            Assert.Less(Bottom(w, E.Metal), row + 25, "but nowhere near as fast as it fell");
+        }
+
+        [Test]
+        public void SealedBoxFloatsAndStaysDry()
+        {
+            var w = Pool(10);
+            Hull(w, 180, 220, 120, 150, E.Glass, true);
+            int water = Count(w, E.Water);
+            Run(w, 300);
+            Assert.AreEqual(0, WaterInside(w, 180, 220, E.Glass), "nothing leaks through the glass");
+            Assert.Greater(Bottom(w, E.Glass), 200, "sitting in the water");
+            Assert.Less(Bottom(w, E.Glass), 230, "but afloat");
+            Assert.AreEqual(water, Count(w, E.Water));
+        }
+
+        [Test]
+        public void MetalBoatFloatsUntilOverloaded()
+        {
+            var w = Pool(11);
+            Hull(w, 170, 230, 170, 198, E.Metal, false);
+            int water = Count(w, E.Water);
+            Run(w, 300);
+            Assert.Less(Bottom(w, E.Metal), 220, "afloat");
+            Assert.AreEqual(0, WaterInside(w, 170, 230, E.Metal), "and dry");
+            for (int k = 0; k < 600; k++)
+            {
+                if (k < 300) w.Brush(200, 140, 4, E.Sand, 0, 1);
+                w.Step();
+            }
+            Assert.AreEqual(H - 1, Bottom(w, E.Metal), "sunk by its load");
+            Assert.AreEqual(water, Count(w, E.Water), "every drop it pushed aside is still there");
+        }
+
+        [Test]
+        public void BoxFullOfSandFalls()
+        {
+            var w = new World(12);
+            Hull(w, 150, 250, 100, 150, E.Metal, true);
+            Fill(w, 152, 248, 102, 148, E.Sand);
+            Run(w, 150);
+            Assert.AreEqual(H - 1, Bottom(w, E.Metal));
         }
     }
 }

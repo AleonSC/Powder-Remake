@@ -131,5 +131,19 @@ namespace PowderGame.Tests
             w.DrawShape(Shape.Line, 100, 100, 100, 200, 0, 0, 0, E.Fan, false);
             Assert.AreEqual(1f, w.Vy[150 * W + 100], "blowing down the line");
         }
+
+        [Test]
+        public void ThinDiagonalWallsDontLeak()
+        {
+            foreach (byte t in new[] { E.Water, E.Sand })
+            {
+                var w = new World(20);
+                w.DrawShape(Shape.Line, 100, 100, 200, 200, 0, 0, 0, E.Wall, false);
+                w.DrawShape(Shape.Line, 200, 200, 300, 100, 0, 0, 0, E.Wall, false);
+                for (int y = 130; y < 160; y++) for (int x = 180; x < 220; x++) w.Set(y * w.W + x, t);
+                for (int k = 0; k < 300; k++) w.Step();
+                for (int i = 201 * w.W; i < w.N; i++) Assert.IsTrue(w.Type[i] != t, Elements.Defs[t].Key + " got through");
+            }
+        }
     }
 }

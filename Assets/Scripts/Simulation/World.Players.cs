@@ -28,8 +28,9 @@ namespace PowderGame.Simulation
         bool SolidForPlayer(int x, int y)
         {
             if (x < 0 || x >= W || y < 0 || y >= H) return !SidesOpen;
-            MoveState s = State[Type[y * W + x]];
-            return s == MoveState.Powder || s == MoveState.Static;
+            int i = y * W + x;
+            MoveState s = State[Type[i]];
+            return s == MoveState.Static || (s == MoveState.Powder && Vy[i] == 0); // grains in flight pass by
         }
 
         /// <summary>Whether a body with its feet at (fx, fy) would overlap anything solid.</summary>
@@ -86,6 +87,11 @@ namespace PowderGame.Simulation
                     if (State[t] == MoveState.Liquid) liquid++;
                     if (y <= cy && !p.Fighter && CanCarry(t)) p.Held = t;
                 }
+            }
+            if (BoxBlocked(cx, cy) && !Unstick(p, ref cx, ref cy))
+            {
+                if (p.Dead) { KillFigure(p, cx, cy); return false; }
+                return true; // still buried
             }
             bool inLiquid = liquid > 4;
             p.Grounded = BoxBlocked(cx, cy + 1);
@@ -150,6 +156,50 @@ namespace PowderGame.Simulation
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// Something solid is where the body is. Steps out of it if there is room close by,
+        /// or else digs up (faster with jump held) and sideways through loose powder.
+        /// Returns whether the figure is free; being crushed by a solid marks it dead.
+        /// </summary>
+        bool Unstick(Player p, ref int cx, ref int cy)
+        {
+            int sx = p.Left ? -1 : p.Right ? 1 : p.Facing;
+            for (int d = 1; d <= 3; d++)
+            {
+                if (!BoxBlocked(cx, cy - d)) return PlaceFigure(p, ref cx, ref cy, 0, -d);
+                if (!BoxBlocked(cx + sx * d, cy)) return PlaceFigure(p, ref cx, ref cy, sx * d, 0);
+                if (!BoxBlocked(cx - sx * d, cy)) return PlaceFigure(p, ref cx, ref cy, -sx * d, 0);
+            }
+            if (BoxHitsSolid(cx, cy)) { p.Dead = true; return false; }
+            p.Vx = p.Vy = 0;
+            if (Frame % (p.Jump ? 2 : 4) == 0 && !BoxHitsSolid(cx, cy - 1)) PlaceFigure(p, ref cx, ref cy, 0, -1);
+            if (Frame % 4 == 1 && p.Left != p.Right && !BoxHitsSolid(cx + sx, cy)) PlaceFigure(p, ref cx, ref cy, sx, 0);
+            return false;
+        }
+
+        static bool PlaceFigure(Player p, ref int cx, ref int cy, int dx, int dy)
+        {
+            cx += dx;
+            cy += dy;
+            p.X = cx + 0.5f;
+            p.Y = cy + 0.5f;
+            return true;
+        }
+
+        /// <summary>Whether a body with its feet at (fx, fy) overlaps something it can't dig through.</summary>
+        bool BoxHitsSolid(int fx, int fy)
+        {
+            for (int y = fy - Player.Height + 1; y <= fy; y++)
+            {
+                for (int x = fx - Player.HalfWidth; x <= fx + Player.HalfWidth; x++)
+                {
+                    byte t = At(x, y);
+                    if (t == E.Out ? !SidesOpen : State[t] == MoveState.Static) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The body bursts into sparks: white for players, red for fighters.</summary>

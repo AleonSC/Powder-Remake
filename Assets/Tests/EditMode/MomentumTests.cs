@@ -126,5 +126,42 @@ namespace PowderGame.Tests
             Assert.Greater(frames, 90, "water slows it down");
             Assert.Less(frames, 1000, "but it gets there");
         }
+
+        [Test]
+        public void FallingBlocksKeepUpTheirSpeed()
+        {
+            foreach (byte t in new[] { E.Sand, E.Water })
+            {
+                var w = new World(8);
+                Fill(w, 180, 220, 10, 50, t);
+                for (int k = 0; k < 30; k++) w.Step();
+                double sum = 0;
+                for (int i = 0; i < w.N; i++) if (w.Type[i] == t) sum += i / W;
+                Assert.Greater(sum / Count(w, t), 29.5 + 80, "grains falling together don't slow each other down");
+            }
+        }
+
+        [Test]
+        public void SnowDriftsSettle()
+        {
+            var w = new World(9);
+            Fill(w, 180, 220, 200, H, E.Snow);
+            for (int k = 0; k < 600; k++) w.Step();
+            int width = SnowWidth(w);
+            for (int k = 0; k < 600; k++) w.Step();
+            Assert.AreEqual(width, SnowWidth(w), "stopped spreading");
+        }
+
+        static int SnowWidth(World w)
+        {
+            int l = W, r = -1;
+            for (int i = 0; i < w.N; i++)
+            {
+                if (w.Type[i] != E.Snow) continue;
+                l = System.Math.Min(l, i % W);
+                r = System.Math.Max(r, i % W);
+            }
+            return r - l;
+        }
     }
 }

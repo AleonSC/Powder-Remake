@@ -189,5 +189,22 @@ namespace PowderGame.Tests
             }
             Assert.Greater(wet, dry * 3 / 2);
         }
+
+        [Test]
+        public void LightningReachesTheGroundThroughRain()
+        {
+            var w = new World(50);
+            int j = 5 * w.W + 200;
+            for (int y = 50; y < 250; y += 10)
+                for (int x = 150; x < 250; x++) { w.Set(y * w.W + x, E.Water); w.Vy[y * w.W + x] = 1; }
+            w.Set(j, E.Thunder);
+            bool low = false;
+            for (int k = 0; k < 40 && !low; k++)
+            {
+                w.Step();
+                for (int i = 285 * w.W; i < w.N; i++) if (w.Type[i] == E.Thunder || w.Type[i] == E.Bolt) low = true;
+            }
+            Assert.IsTrue(low);
+        }
     }
 }

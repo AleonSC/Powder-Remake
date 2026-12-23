@@ -146,5 +146,28 @@ namespace PowderGame.Tests
             Assert.AreEqual(p.X, other.Players[0].X);
             Assert.AreEqual(E.Oil, other.Players[0].Held);
         }
+
+        [Test]
+        public void BuriedPlayersDigThemselvesOut()
+        {
+            var w = new World(30);
+            Player p = w.AddPlayer(200, w.H - 1);
+            for (int k = 0; k < 5; k++) w.Step();
+            for (int y = w.H - 40; y < w.H; y++) for (int x = 150; x < 250; x++) w.Set(y * w.W + x, E.Sand);
+            p.Jump = true;
+            for (int k = 0; k < 200; k++) w.Step();
+            Assert.IsTrue(w.Players[0] != null, "alive");
+            Assert.Less(p.Y, w.H - 25, "climbed out of the sand");
+        }
+
+        [Test]
+        public void FallingMetalCrushesPlayers()
+        {
+            var w = new World(31);
+            w.AddPlayer(200, w.H - 1);
+            for (int y = 200; y < 206; y++) for (int x = 150; x < 250; x++) w.Set(y * w.W + x, E.Metal);
+            for (int k = 0; k < 100; k++) w.Step();
+            Assert.IsTrue(w.Players[0] == null);
+        }
     }
 }

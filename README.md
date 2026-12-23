@@ -6,8 +6,8 @@ and explode.
 
 ## Opening the project
 
-1. Install **Unity 6** (6000.0 LTS) through Unity Hub. Other recent versions
-   (2022.3+) should also work; Hub will offer to upgrade the project.
+1. Install **Unity 6.7 LTS** (6000.7.1f1) through Unity Hub. Opening the project
+   from Hub offers to install the right version if you don't have it.
 2. In Unity Hub choose **Add > Add project from disk** and pick this folder.
 3. Open `Assets/Scenes/Main.unity` and press **Play**.
 
@@ -49,7 +49,7 @@ direction) and **SuperBall** (launch velocity).
 | SEED | Buried in dirt (or ash) with water nearby or damp soil, sprouts a branching tree with leaves; any part of the tree touching water drinks it and grows a new branch, so more water means more tree. Branches that grow too far from the root with nothing under them snap off and crumble into dust (sometimes dropping a seed); dust decomposes back into dirt |
 | GUNPOWDER | Explodes in small chain-reacting blasts |
 | FAN | Blows air in the direction you drew it |
-| ICE | Slowly freezes neighbouring water; melts near heat; falls as a solid piece and floats |
+| ICE | Slowly freezes neighbouring water; melts near heat; falls as a solid piece and floats, mostly under water |
 | SuperBall | Bounces forever |
 | CLONE | Copies the first material that touches it |
 | FIREWORKS | Launches a rocket when lit that bursts into coloured sparks |
@@ -86,7 +86,8 @@ keys, the second WASD). It walks up small ledges, swims, and gets thrown
 around by wind and explosions. Touching a powder or liquid picks it up (the
 head turns that colour) and shooting sprays it out in front. Fire, magma,
 acid, lightning, lasers, virus, cryo and void are deadly, and ten hits from
-fighters knock a player out. ERASE removes a player.
+fighters knock a player out. A solid piece landing on a player crushes them; a player
+buried in powder digs their way out (faster holding jump). ERASE removes a player.
 
 **FIGHTER:** click (or hold) to drop AI stick figures, up to 64. They chase
 the nearest player, jumping over walls, and kick them; with no player nearby
@@ -143,9 +144,11 @@ things away), DRAG (move particles), BLOCK (fixed wall that never falls), ERASE,
 METAL, GLASS, WOOD and ICE are solid but not fixed: each connected piece falls as
 one, keeping its shape (so a drawn metal arch falls as an arch), unless it is
 resting on something or welded to BLOCK (or another fixed thing such as a torch,
-fan, clone or tree). Metal and glass are heavy and sink through liquids, pushing
-the liquid up around them; wood and ice float. To build something that hangs,
-attach it to a bit of BLOCK.
+fan, clone or tree). Pieces float or sink by weight: wood and ice bob up to the
+surface and metal and glass sink, but a hollow metal hull is a boat, and it goes
+down if you load it with too much sand. Sealed boxes stay dry inside, and whatever
+is in a hollow travels with it. To build something that hangs, attach it to a bit
+of BLOCK. BLOCK, metal and glass also shield what is behind them from explosions.
 
 ### Presets
 
@@ -170,8 +173,9 @@ right-click for the previous. They are built to fit any screen shape.
 | METAL DROP | Metal, glass, wood and ice shapes fall, sink, float or hang |
 | THUNDERSTORM | Storm clouds, a metal lightning rod, and gunpowder at its foot |
 
-**Settings:** VIEW toggles the air view (red = high pressure, blue = low,
-green = wind speed). SIDE opens the screen edges so particles fall out of the
+**Settings:** VIEW cycles GLOW (hot and bright things light up their surroundings),
+DOT (the classic flat look) and AIR (red = high pressure, blue = low, green = wind
+speed). SIDE opens the screen edges so particles fall out of the
 world. SUN switches sunlight off / low / high. PEN-S, SPEED, START/STOP, SAVE/LOAD (a file in
 `Application.persistentDataPath`) and RESET do what they say.
 
@@ -186,7 +190,7 @@ Assets/
     World.Momentum.cs               falling, splashing and thrown powders and liquids
     World.Pressure.cs               liquids finding their level: U-tubes, fountains, jets
     World.Shapes.cs                 lines, curves, boxes and circles of any material
-    World.Rigid.cs                  metal, glass, wood and ice falling as solid pieces
+    World.Rigid.cs                  metal, glass, wood and ice falling, sinking and floating as solid pieces
     Presets.cs                      the ready-made scenes
     World.Materials.cs              sand, salt, wood, mercury, cryo, void...
     World.Weather.cs                the water cycle: sun, boiling, steam, clouds, rain, mud
@@ -222,8 +226,9 @@ web/                                the original HTML5/JavaScript version
   centred (anything that no longer fits is cropped). Saves from a different
   size load the same way.
 - **Rendering.** The world is written into a point-filtered `Texture2D` each
-  frame and drawn, with the menu underneath, through IMGUI (`OnGUI`), scaled
-  to fill the window. IMGUI needs
+  frame, enlarged by a whole number (so every dot comes out the same size) and
+  drawn, with the menu underneath, through IMGUI (`OnGUI`), scaled to fill the
+  window. Glow is a small blurred texture on top. IMGUI needs
   no extra packages and works with both the old Input Manager and the new
   Input System.
 

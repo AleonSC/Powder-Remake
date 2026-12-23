@@ -18,6 +18,10 @@ namespace PowderGame
         // Wait for the window to stop changing size before rebuilding the world.
         const float ResizeDelay = 0.3f;
         const float StepTime = 1f / 60f;
+        const int ShadowBlur = 6; // dots; softens shadow edges, and hides those of lone dots
+        const int GlowBlur = 2;   // air cells
+
+        enum View { Glow, Dot, Air }
 
         static readonly int[] PenSizes = { 0, 1, 2, 3, 4, 6, 8, 12, 16 };
         static readonly float[] Speeds = { 1f, 2f, 0.5f };
@@ -46,15 +50,21 @@ namespace PowderGame
         int W, H;                 // world size in dots
         float canvasW, canvasH;   // world size in virtual units
         float resizePending = -1; // time the window size started differing from the world's
-        Texture2D screen;
-        Color32[] pixels, airBg;
+        Texture2D screen, glowTex;
+        RenderTexture scaled; // the sandbox enlarged by a whole number, see Upscale()
+        Color32[] pixels, airBg, glowPixels;
+        float[] glow, glowTmp; // light given off, as RGB per air cell
         readonly Color32[] lut = new Color32[256 * 16];
         readonly Color32[] fireLut = new Color32[64];
         readonly Color32[] sparkLut = new Color32[8 * 16];
+        readonly Color32[] surfaceLut = new Color32[256]; // lit top edge of a liquid; alpha 0 for other materials
+        readonly Color32[] skyLut = new Color32[ShadowBlur * 2 + 2];
+        readonly float[] emit = new float[256]; // how brightly each material glows
 
         string left = "DIRT", right = "ERASE";
         int pen = 3, speed;
-        bool running = true, airView;
+        bool running = true;
+        View view = View.Glow;
         float acc;
 
         // Cursor in world dots.
@@ -94,7 +104,7 @@ namespace PowderGame
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void EnsureExists()
         {
-            if (FindFirstObjectByType<PowderGameApp>() == null) new GameObject("Powder Game").AddComponent<PowderGameApp>();
+            if (FindAnyObjectByType<PowderGameApp>() == null) new GameObject("Powder Game").AddComponent<PowderGameApp>();
         }
 
         void Awake()
@@ -124,13 +134,19 @@ namespace PowderGame
             canvasW = W * Dot;
             canvasH = H * Dot;
             if (screen != null) Destroy(screen);
-            screen = new Texture2D(W, H, TextureFormat.RGBA32, false)
-            {
-                filterMode = FilterMode.Point,
-                wrapMode = TextureWrapMode.Clamp,
-            };
+            if (glowTex != null) Destroy(glowTex);
+            screen = NewTexture(W, H, FilterMode.Point);
+            glowTex = NewTexture(w.AW, w.AH, FilterMode.Bilinear);
             pixels = new Color32[W * H];
             airBg = new Color32[w.AN];
+            glowPixels = new Color32[w.AN];
+            glow = new float[w.AN * 3];
+            glowTmp = new float[w.AN * 3];
+        }
+
+        static Texture2D NewTexture(int w, int h, FilterMode filter)
+        {
+            return new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = filter, wrapMode = TextureWrapMode.Clamp };
         }
 
         /// <summary>The sandbox size, in dots, that fills the window with the menu underneath.</summary>
@@ -146,6 +162,8 @@ namespace PowderGame
         void OnDestroy()
         {
             if (screen != null) Destroy(screen);
+            if (glowTex != null) Destroy(glowTex);
+            if (scaled != null) { scaled.Release(); Destroy(scaled); }
         }
 
         // -------------------------------------------------------------- loop
@@ -354,21 +372,34 @@ namespace PowderGame
             }
             for (int h = 0; h < 8; h++)
                 for (int l = 0; l < 16; l++) sparkLut[h * 16 + l] = ToColor(Hues[h], 0.3f + l / 15f * 0.7f);
+            for (int t = 0; t < Elements.Defs.Length; t++)
+                if (Elements.State[t] == MoveState.Liquid) surfaceLut[t] = ToColor(Lerp(Elements.Color[t], 0xffffff, 0.3f), 1);
+            emit[E.Fire] = emit[E.Magma] = emit[E.Torch] = emit[E.Wood] = emit[E.Spark] = emit[E.Rocket] = 1;
+            emit[E.Thunder] = emit[E.Laser] = emit[E.Bolt] = emit[E.Metal] = emit[E.Mercury] = 1.5f;
+        }
+
+        static Color32 Scale(Color32 c, float f)
+        {
+            return new Color32((byte)(c.r * f), (byte)(c.g * f), (byte)(c.b * f), 255);
         }
 
         void Render()
         {
             byte[] type = world.Type, shade = world.Shade;
             short[] life = world.Life;
-            int frame = world.Frame;
+            int frame = world.Frame, aw = world.AW;
+            bool airView = view == View.Air, glowing = view == View.Glow;
             var bg = new Color32(0, 0, 0, 255);
-            // Sunlit sky is faintly blue, so clouds and roofs cast visible shadows.
+            // Sunlit sky is faintly blue, so clouds and roofs cast visible (soft-edged) shadows.
             bool sun = world.Sun != World.SunLevel.Off;
             var sky = world.Sun == World.SunLevel.High ? new Color32(18, 22, 48, 255) : new Color32(9, 11, 26, 255);
+            for (int k = 0; k < skyLut.Length; k++) skyLut[k] = Scale(sky, k / (skyLut.Length - 1f));
             int[] sunTop = world.SunTop;
             var charged = new Color32(255, 255, 192, 255);
             var laser = new Color32(255, 64, 64, 255);
             var bolt = new Color32(255, 255, 192, 255);
+            if (glowing) Array.Clear(glow, 0, glow.Length);
+            bool anyGlow = false;
 
             if (airView)
             {
@@ -383,48 +414,127 @@ namespace PowderGame
 
             for (int y = 0; y < H; y++)
             {
-                int row = y * W, arow = (y >> 2) * world.AW, dst = (H - 1 - y) * W; // textures are bottom-up
+                int row = y * W, arow = (y >> 2) * aw, dst = (H - 1 - y) * W; // textures are bottom-up
+                int lit = 0; // sunlit columns within ShadowBlur of x
+                if (sun) for (int k = -ShadowBlur - 1; k < ShadowBlur; k++) if (y < sunTop[Mathf.Clamp(k, 0, W - 1)]) lit++;
                 for (int x = 0; x < W; x++)
                 {
+                    if (sun)
+                    {
+                        if (y < sunTop[Mathf.Min(x + ShadowBlur, W - 1)]) lit++;
+                        if (y < sunTop[Mathf.Max(x - ShadowBlur - 1, 0)]) lit--;
+                    }
                     int i = row + x;
                     byte t = type[i];
                     Color32 c;
                     switch (t)
                     {
-                        case E.Empty: c = airView ? airBg[arow + (x >> 2)] : sun && y < sunTop[x] ? sky : bg; break;
+                        case E.Empty: c = airView ? airBg[arow + (x >> 2)] : sun ? skyLut[lit] : bg; break;
                         case E.Fire: c = fireLut[Mathf.Min(63, life[i] * 2)]; break;
                         case E.Magma: c = lut[t * 16 + (((shade[i] + frame) >> 2) & 15)]; break;
                         case E.Metal: case E.Mercury: c = life[i] > 0 ? charged : lut[t * 16 + (shade[i] >> 4)]; break;
                         case E.Wood: // glowing embers while burning
                             c = life[i] > 0 ? fireLut[24 + ((shade[i] + frame) & 31)] : lut[t * 16 + (shade[i] >> 4)];
                             break;
-                        case E.Smoke: // fades out
-                        {
-                            Color32 s0 = lut[t * 16 + (shade[i] >> 4)];
-                            float f = Mathf.Min(1, life[i] / 40f);
-                            c = new Color32((byte)(s0.r * f), (byte)(s0.g * f), (byte)(s0.b * f), 255);
-                            break;
-                        }
+                        case E.Smoke: c = Scale(lut[t * 16 + (shade[i] >> 4)], Mathf.Min(1, life[i] / 40f)); break; // fades out
+                        case E.Steam: c = Scale(lut[t * 16 + (shade[i] >> 4)], 0.6f); break; // thin, so not as bright as snow
                         case E.Void: c = lut[t * 16 + (((shade[i] + frame) >> 1) & 15)]; break;
                         case E.Cloud: // darker the more steam it holds
-                        {
-                            Color32 s0 = lut[t * 16 + (shade[i] >> 4)];
-                            float f = 1 - 0.6f * Mathf.Min(1, (float)life[i] / World.CloudCapacity);
-                            c = new Color32((byte)(s0.r * f), (byte)(s0.g * f), (byte)(s0.b * f), 255);
+                            c = Scale(lut[t * 16 + (shade[i] >> 4)], 1 - 0.6f * Mathf.Min(1, (float)life[i] / World.CloudCapacity));
                             break;
-                        }
                         case E.Spark: c = sparkLut[(shade[i] & 7) * 16 + Mathf.Clamp(life[i], 0, 15)]; break;
-                        case E.Bolt: c = world.Vx[i] != 0 ? laser : bolt; break;
-                        default: c = lut[t * 16 + (shade[i] >> 4)]; break;
+                        case E.Bolt: c = Scale(world.Vx[i] != 0 ? laser : bolt, Mathf.Min(1, 0.2f + life[i] * 0.1f)); break;
+                        default:
+                            c = lut[t * 16 + (shade[i] >> 4)];
+                            if (surfaceLut[t].a != 0 && y > 0 && type[i - W] == E.Empty) c = surfaceLut[t];
+                            break;
                     }
                     pixels[dst + x] = c;
+
+                    float e = emit[t];
+                    if (e == 0 || !glowing || ((t == E.Metal || t == E.Mercury || t == E.Wood) && life[i] <= 0)) continue;
+                    int g = (arow + (x >> 2)) * 3;
+                    glow[g] += c.r * e;
+                    glow[g + 1] += c.g * e;
+                    glow[g + 2] += c.b * e;
+                    anyGlow = true;
                 }
             }
+            if (glowing) RenderGlow(anyGlow);
             DrawPlayers();
             DrawShapePreview();
             DrawCursor();
             screen.SetPixels32(pixels);
             screen.Apply(false);
+            Upscale();
+        }
+
+        /// <summary>
+        /// Enlarges the sandbox by the next whole number above its size on screen, to be
+        /// shrunk smoothly to fit. Stretching it straight to, say, 2.5 screen pixels per dot
+        /// would make some dots 2 pixels wide and others 3.
+        /// </summary>
+        void Upscale()
+        {
+            float s;
+            Vector2 offset;
+            Fit(out s, out offset);
+            int k = Mathf.Clamp(Mathf.CeilToInt(s * Dot - 0.01f), 1, 8);
+            if (scaled == null || scaled.width != W * k || scaled.height != H * k)
+            {
+                if (scaled != null) { scaled.Release(); Destroy(scaled); }
+                scaled = new RenderTexture(W * k, H * k, 0) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            }
+            Graphics.Blit(screen, scaled);
+            RenderTexture.active = null;
+        }
+
+        /// <summary>Spreads out the light collected in glow and turns it into a see-through overlay.</summary>
+        void RenderGlow(bool any)
+        {
+            int aw = world.AW, ah = world.AH;
+            if (any)
+            {
+                for (int pass = 0; pass < 2; pass++) // two box blurs each way make a smooth falloff
+                {
+                    BoxBlur(glow, glowTmp, aw, ah, 3, aw * 3);
+                    BoxBlur(glowTmp, glow, ah, aw, aw * 3, 3);
+                }
+            }
+            for (int y = 0; y < ah; y++)
+            {
+                for (int x = 0; x < aw; x++)
+                {
+                    int g = (y * aw + x) * 3;
+                    float r0 = glow[g], g0 = glow[g + 1], b0 = glow[g + 2], m = Mathf.Max(r0, Mathf.Max(g0, b0));
+                    Color32 c = default(Color32);
+                    if (m > 1) c = new Color32((byte)(r0 / m * 255), (byte)(g0 / m * 255), (byte)(b0 / m * 255), (byte)(110 * m / (m + 500)));
+                    glowPixels[(ah - 1 - y) * aw + x] = c;
+                }
+            }
+            glowTex.SetPixels32(glowPixels);
+            glowTex.Apply(false);
+        }
+
+        /// <summary>Averages RGB triples along lines of n cells spaced step apart, for each of the lines spaced lineStep apart.</summary>
+        static void BoxBlur(float[] src, float[] dst, int n, int lines, int step, int lineStep)
+        {
+            const float scale = 1f / (GlowBlur * 2 + 1);
+            for (int line = 0; line < lines; line++)
+            {
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    int first = line * lineStep + channel;
+                    float sum = 0;
+                    for (int k = 0; k < GlowBlur; k++) sum += src[first + k * step];
+                    for (int k = 0; k < n; k++)
+                    {
+                        if (k + GlowBlur < n) sum += src[first + (k + GlowBlur) * step];
+                        if (k > GlowBlur) sum -= src[first + (k - GlowBlur - 1) * step];
+                        dst[first + k * step] = sum * scale;
+                    }
+                }
+            }
         }
 
         // Stick figure, relative to the feet. Head is 3x3 at rows -9..-7.
@@ -521,21 +631,31 @@ namespace PowderGame
                 status = new GUIStyle(label) { fontSize = 13, fontStyle = FontStyle.Normal };
             }
 
-            float vw = canvasW, vh = canvasH + MenuH;
-            float s = Mathf.Min(Screen.width / vw, Screen.height / vh);
-            var offset = new Vector3((Screen.width - vw * s) / 2, (Screen.height - vh * s) / 2, 0);
-            GUI.matrix = Matrix4x4.TRS(offset, Quaternion.identity, new Vector3(s, s, 1));
+            float vw = canvasW, vh = canvasH + MenuH, s;
+            Vector2 offset;
+            Fit(out s, out offset);
+            GUI.matrix = Matrix4x4.TRS(new Vector3(offset.x, offset.y, 0), Quaternion.identity, new Vector3(s, s, 1));
 
             Event e = Event.current;
             HandleCanvasEvents(e);
 
             if (e.type == EventType.Repaint)
             {
-                GUI.DrawTexture(new Rect(0, 0, canvasW, canvasH), screen);
+                var canvas = new Rect(0, 0, canvasW, canvasH);
+                GUI.DrawTexture(canvas, scaled != null ? (Texture)scaled : screen);
+                if (view == View.Glow) GUI.DrawTexture(canvas, glowTex);
                 FillRect(new Rect(0, canvasH, vw, vh - canvasH), new Color32(64, 64, 64, 255));
             }
             DrawMenu(e);
             DrawStatus(vh);
+        }
+
+        /// <summary>Scale (screen pixels per virtual unit) and position that fit the layout in the window.</summary>
+        void Fit(out float s, out Vector2 offset)
+        {
+            float vw = canvasW, vh = canvasH + MenuH;
+            s = Mathf.Min(Screen.width / vw, Screen.height / vh);
+            offset = new Vector2((Screen.width - vw * s) / 2, (Screen.height - vh * s) / 2);
         }
 
         /// <summary>Screen rectangle of the menu entry at Menu[row][col]; the menu is centred under the sandbox.</summary>
@@ -634,7 +754,7 @@ namespace PowderGame
                 case "ERASE": text = key; color = new Color32(160, 160, 160, 255); return;
                 case "PLAYER": text = key; color = new Color32(240, 220, 220, 255); return;
                 case "FIGHTER": text = key; color = new Color32(255, 140, 140, 255); return;
-                case "#VIEW": text = airView ? "VIEW AIR" : "VIEW DOT"; return;
+                case "#VIEW": text = "VIEW " + view.ToString().ToUpperInvariant(); return;
                 case "#SIDE": text = world.SidesOpen ? "SIDE-ON" : "SIDE-OFF"; return;
                 case "#PEN": text = "PEN-S " + PenSizes[pen]; return;
                 case "#SPEED": text = Speeds[speed] < 1 ? "SPEED/2" : "SPEEDx" + Speeds[speed]; return;
@@ -709,7 +829,7 @@ namespace PowderGame
                 case "#SUN": world.Sun = (World.SunLevel)(((int)world.Sun + 1) % 3); break;
                 case "#SHAPE": shape = (Shape)(((int)shape + 1) % 5); CancelShape(); break;
                 case "#PRESET": LoadPreset(preset + 1); break;
-                case "#VIEW": airView = !airView; break;
+                case "#VIEW": view = (View)(((int)view + 1) % 3); break;
                 case "#SIDE": world.SidesOpen = !world.SidesOpen; break;
                 case "#PEN": pen = (pen + 1) % PenSizes.Length; break;
                 case "#SPEED": speed = (speed + 1) % Speeds.Length; break;

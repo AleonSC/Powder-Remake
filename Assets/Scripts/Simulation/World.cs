@@ -48,7 +48,7 @@ namespace PowderGame.Simulation
         public bool SidesOpen;
         /// <summary>Number of particles, updated every step.</summary>
         public int Count;
-        int plantCells;
+        int plantCells, liquidCells;
 
         // Collision info written by Fly().
         bool hit, hitBX, hitBY;
@@ -186,6 +186,7 @@ namespace PowderGame.Simulation
                 if (SidesOpen) { Del(i); return -2; }
                 return -1;
             }
+            if (nx != i % W && ny != i / W && Corner(i, nx, ny)) return -1;
             int j = ny * W + nx;
             byte tt = Type[j];
             if (tt == 0 || (Movable[tt] && Dens[tt] < Dens[Type[i]]))
@@ -195,6 +196,17 @@ namespace PowderGame.Simulation
             }
             return -1;
         }
+
+        /// <summary>
+        /// Whether a diagonal move from cell i to (nx, ny) would squeeze between two solid
+        /// cells that touch at the corner, so thin diagonal walls hold water (trees don't).
+        /// </summary>
+        bool Corner(int i, int nx, int ny)
+        {
+            return Watertight(Type[i - i % W + nx]) && Watertight(Type[ny * W + i % W]);
+        }
+
+        static bool Watertight(byte t) { return State[t] == MoveState.Static && t != E.Plant && t != E.Leaf; }
 
         /// <summary>
         /// Index of (nx, ny) if a fast-moving particle may pass into it, -1 if it
@@ -400,10 +412,12 @@ namespace PowderGame.Simulation
                 int nx = (int)Math.Floor(fx), ny = (int)Math.Floor(fy);
                 if (nx == cx && ny == cy) continue;
                 int j = Enterable(nx, ny);
-                if (j >= 0) { Swap(ci, j); ci = j; cx = nx; cy = ny; continue; }
+                bool corner = j >= 0 && nx != cx && ny != cy && Corner(ci, nx, ny);
+                if (j >= 0 && !corner) { Swap(ci, j); ci = j; cx = nx; cy = ny; continue; }
                 if (j == -2) { Del(ci); return -2; }
                 hit = true;
-                if (nx >= 0 && nx < W && ny >= 0 && ny < H) hitJ = ny * W + nx;
+                if (corner) hitJ = ny * W + cx;
+                else if (nx >= 0 && nx < W && ny >= 0 && ny < H) hitJ = ny * W + nx;
                 hitBX = nx != cx && Enterable(nx, cy) == -1;
                 hitBY = ny != cy && Enterable(cx, ny) == -1;
                 if (!hitBX && !hitBY) { hitBX = nx != cx; hitBY = ny != cy; }
@@ -440,6 +454,7 @@ namespace PowderGame.Simulation
         void DoExplode(int cx, int cy, int r, float power)
         {
             int r2 = r * r;
+            bool shields = AnyShield(cx, cy, r);
             for (int dy = -r; dy <= r; dy++)
             {
                 int y = cy + dy;
@@ -449,6 +464,7 @@ namespace PowderGame.Simulation
                     if (dx * dx + dy * dy > r2) continue;
                     int x = cx + dx;
                     if (x < 0 || x >= W) continue;
+                    if (shields && Shielded(cx, cy, x, y)) continue;
                     int j = y * W + x;
                     byte t = Type[j];
                     if (Explode[t] != 0)
@@ -477,11 +493,37 @@ namespace PowderGame.Simulation
                     if (IsLoose(Type[j])) Kick(j, dx, dy, r, power);
                 }
             }
-            Blast(cx, cy, r, power);
+            Blast(cx, cy, r, power, shields);
         }
 
-        /// <summary>Pushes air outward from a point.</summary>
-        void Blast(int cx, int cy, int r, float power)
+        /// <summary>Fixed or tough solids that explosions can't destroy, and so can't reach past.</summary>
+        static bool IsShield(byte t) { return State[t] == MoveState.Static && Flam[t] == 0 && t != E.Ice; }
+
+        bool AnyShield(int cx, int cy, int r)
+        {
+            int x0 = Math.Max(0, cx - r), x1 = Math.Min(W - 1, cx + r);
+            for (int y = Math.Max(0, cy - r); y <= Math.Min(H - 1, cy + r); y++)
+                for (int x = x0; x <= x1; x++) if (IsShield(Type[y * W + x])) return true;
+            return false;
+        }
+
+        /// <summary>Whether something between two points shields one from a blast at the other.</summary>
+        bool Shielded(int x0, int y0, int x1, int y1)
+        {
+            int n = Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0)), px = x0, py = y0;
+            for (int k = 1; k <= n; k++)
+            {
+                int x = x0 + (int)Math.Round((x1 - x0) * (double)k / n), y = y0 + (int)Math.Round((y1 - y0) * (double)k / n);
+                if (x != px && y != py && IsShield(Type[py * W + x]) && IsShield(Type[y * W + px])) return true;
+                if (k < n && IsShield(Type[y * W + x])) return true;
+                px = x;
+                py = y;
+            }
+            return false;
+        }
+
+        /// <summary>Pushes air outward from a point, except (if shields) where something shelters it.</summary>
+        void Blast(int cx, int cy, int r, float power, bool shields = false)
         {
             float acx = (float)cx / AS, acy = (float)cy / AS, ar = (float)r / AS + 1.5f;
             int x0 = Math.Max(1, (int)Math.Floor(acx - ar)), x1 = Math.Min(AW - 2, (int)Math.Ceiling(acx + ar));
@@ -494,7 +536,7 @@ namespace PowderGame.Simulation
                     float d = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
                     if (d > ar) continue;
                     int ai = ay * AW + ax;
-                    if (ablock[ai]) continue;
+                    if (ablock[ai] || (shields && Shielded(cx, cy, ax * AS + AS / 2, ay * AS + AS / 2))) continue;
                     float s = power * (1 - d / ar);
                     Pressure[ai] = Clamp(Pressure[ai] + s, -PMax, PMax);
                     if (d > 0.01f)
@@ -736,23 +778,24 @@ namespace PowderGame.Simulation
         {
             Set(i, E.Bolt);
             Vx[i] = kind;
-            if (kind == 1) Life[i] = (short)(10 + Rnd(6)); // laser beams linger longer
+            Life[i] = (short)(10 + Rnd(6));
         }
 
         void UpdThunder(int x, int y, int i)
         {
             if (--Life[i] <= 0) { Del(i); return; }
             int ci = i, cx = x, cy = y;
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < 16; k++) // a strike reaches the ground in a fraction of a second
             {
                 int nx = cx + Rnd(3) - 1, ny = cy + 1;
                 if (ny >= H || nx < 0 || nx >= W) { Del(ci); return; }
                 int j = ny * W + nx;
                 byte nt = Type[j];
-                if (nt == 0 || (Movable[nt] && Dens[nt] < 1))
+                bool rain = State[nt] == MoveState.Liquid && Vy[j] != 0; // drops in the air don't stop it
+                if (nt == 0 || rain || (Movable[nt] && Dens[nt] < 1))
                 {
                     Swap(ci, j);
-                    if (Type[ci] == 0) SetBolt(ci, 0);
+                    if (Type[ci] == 0 || Type[ci] == E.Bolt) SetBolt(ci, 0);
                     ci = j; cx = nx; cy = ny;
                     continue;
                 }
@@ -847,10 +890,21 @@ namespace PowderGame.Simulation
             int ci = i, cx = x, cy = y;
             for (int k = 0; k < 2; k++)
             {
-                int nx = cx + (Rand() < 0.15f ? Rnd(3) - 1 : 0), ny = cy - 1;
-                int j = Enterable(nx, ny);
+                int nx = cx, ny = cy - 1, j = Enterable(nx, ny);
+                if (j >= 0 && Rand() < 0.15f) // wobble, if there is room to
+                {
+                    int wx = cx + Rnd(3) - 1, wj = Enterable(wx, ny);
+                    if (wj >= 0) { nx = wx; j = wj; }
+                }
                 if (j == -2) { Del(ci); return; }
-                if (j == -1) { Burst(cx, cy, ci); return; }
+                if (j == -1)
+                {
+                    byte nt = At(nx, ny);
+                    if (nt == E.Fireworks) Ignite(ny * W + nx); // stacked fireworks go up in turn
+                    if (nt == E.Fireworks || nt == E.Rocket) return;
+                    if (nt != E.Spark) { Burst(cx, cy, ci); return; }
+                    j = ny * W + nx;
+                }
                 Swap(ci, j);
                 if (Type[ci] == 0) { Set(ci, E.Fire); Life[ci] = (short)(4 + Rnd(6)); }
                 ci = j; cx = nx; cy = ny;
@@ -891,7 +945,7 @@ namespace PowderGame.Simulation
         void StepAir()
         {
             Array.Clear(acount, 0, AN);
-            int count = 0, plants = 0;
+            int count = 0, plants = 0, rigid = 0, liquid = 0;
             for (int y = 0; y < H; y++)
             {
                 int row = y * W, arow = (y >> 2) * AW;
@@ -901,11 +955,15 @@ namespace PowderGame.Simulation
                     if (t == 0) continue;
                     count++;
                     if (t == E.Plant || t == E.Leaf) plants++;
+                    else if (State[t] == MoveState.Liquid) liquid++;
+                    else if (IsRigid(t)) rigid++;
                     if (Elements.Blocks[t]) acount[arow + (x >> 2)]++;
                 }
             }
             Count = count;
             plantCells = plants;
+            rigidCells = rigid;
+            liquidCells = liquid;
             for (int k = 0; k < AN; k++) ablock[k] = acount[k] >= AS * AS / 2;
 
             float[] vx = AirVx, vy = AirVy, p = Pressure;
